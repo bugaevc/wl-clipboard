@@ -34,6 +34,22 @@ char *path_for_fd(int fd);
 char *infer_mime_type_from_contents(const char *file_path);
 char *infer_mime_type_from_name(const char *file_path);
 
+/* A list of MIME classes, such as the superclasses of a MIME type.
+ * A NULL pointer represents an empty list.
+ */
+struct mime_class_list {
+    char *mime_type;
+    struct mime_class_list *next;
+};
+
+/* Returns the superclasses of the given MIME type, as defined by the
+ * shared MIME-info database, ordered from most to least specific.
+ * Returns NULL if the type has no known superclasses or the database
+ * is unavailable.
+ */
+struct mime_class_list *mime_type_get_superclasses(const char *mime_type);
+void mime_class_list_free(struct mime_class_list *list);
+
 /* Returns the name of a new file */
 char *dump_stdin_into_a_temp_file(void);
 
