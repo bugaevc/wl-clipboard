@@ -299,17 +299,47 @@ int main(int argc, argv_t argv) {
 
         /* Create the source */
         copy_action->source = device_manager_create_source(device_manager);
+        struct mime_class_list *superclasses = NULL;
+        const char *primary_type
+            = options.mime_type != NULL ? options.mime_type : "";
+        int text_plain_is_offered = strcmp(primary_type, text_plain) == 0;
         if (options.mime_type != NULL) {
             source_offer(copy_action->source, options.mime_type);
+            superclasses = mime_type_get_superclasses(options.mime_type);
+            for (
+                struct mime_class_list *superclass = superclasses;
+                superclass != NULL;
+                superclass = superclass->next
+            ) {
+                source_offer(copy_action->source, superclass->mime_type);
+                if (strcmp(superclass->mime_type, text_plain) == 0) {
+                    text_plain_is_offered = 1;
+                }
+            }
         }
-        if (options.mime_type == NULL || mime_type_is_text(options.mime_type)) {
+        if (
+            options.mime_type == NULL ||
+            mime_type_is_text(options.mime_type) ||
+            text_plain_is_offered
+        ) {
             /* Offer a few generic plain text formats */
-            source_offer(copy_action->source, text_plain);
-            source_offer(copy_action->source, text_plain_utf8);
-            source_offer(copy_action->source, "TEXT");
-            source_offer(copy_action->source, "STRING");
-            source_offer(copy_action->source, "UTF8_STRING");
+            if (!text_plain_is_offered) {
+                source_offer(copy_action->source, text_plain);
+            }
+            if (strcmp(primary_type, text_plain_utf8) != 0) {
+                source_offer(copy_action->source, text_plain_utf8);
+            }
+            if (strcmp(primary_type, "TEXT") != 0) {
+                source_offer(copy_action->source, "TEXT");
+            }
+            if (strcmp(primary_type, "STRING") != 0) {
+                source_offer(copy_action->source, "STRING");
+            }
+            if (strcmp(primary_type, "UTF8_STRING") != 0) {
+                source_offer(copy_action->source, "UTF8_STRING");
+            }
         }
+        mime_class_list_free(superclasses);
         free(options.mime_type);
         options.mime_type = NULL;
         if (options.sensitive) {

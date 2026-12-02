@@ -21,11 +21,13 @@ If no \fItext\fR is given, \fBwl-copy\fR copies data from its standard input.
 Although \fBwl-copy\fR and \fBwl-paste\fR are particularly optimized for plain
 text and other textual content formats, they fully support content of arbitrary
 MIME types. \fBwl-copy\fR automatically infers the type of the copied content by
-running \fBxdg-mime\fR(1) on it. \fBwl-paste\fR tries its best to pick a type to
-paste based on the list of offered MIME types and the extension of the file it's
-pasting into. If you're not satisfied with the type they pick or don't want to
-rely on this implicit type inference, you can explicitly specify the type to use
-with the \fB\-\-type\fR option.
+running \fBxdg-mime\fR(1) on it. If the shared MIME-info database marks that type
+as a subclass of other types (for example, \fIapplication/mbox\fR as a subclass
+of \fItext/plain\fR), \fBwl-copy\fR also offers those supertypes. \fBwl-paste\fR
+tries its best to pick a type to paste based on the list of offered MIME types
+and the extension of the file it's pasting into. If you're not satisfied with the
+type selected or don't want to rely on this implicit type inference, you can
+explicitly specify the type to use with the \fB\-\-type\fR option.
 .SH OPTIONS
 To parse options, wl-clipboard uses the
 .BR getopt (3)
@@ -63,7 +65,8 @@ option is automatically enabled for non-text content types and when using the
 .TP
 \fB\-t\fI mime/type\fR, \fB\-\-type\fI mime/type
 Override the automatically selected MIME type. For \fBwl-copy\fR this option
-controls which type \fBwl-copy\fR will offer the content as. For \fBwl-paste\fR
+controls which type \fBwl-copy\fR will offer the content as; any known supertypes
+of that type are offered as well. For \fBwl-paste\fR
 it controls which of the offered types \fBwl-paste\fR will request the content
 in. In addition to specific MIME types such as \fIimage/png\fR, \fBwl-paste\fR
 also accepts generic type names such as \fItext\fR and \fIimage\fR which make it
@@ -174,6 +177,11 @@ unset when there is no data to read, such as when the clipboard is empty.
 \fI/etc/mime.types\fR, \fI/usr/share/mime/globs2\fR
 If present, read by \fBwl-paste\fR to infer the MIME type to paste in based on
 the file name extension of its standard output.
+.TP
+\fI/usr/share/mime/subclasses\fR
+If present, read by \fBwl-copy\fR to find the supertypes of the MIME type it is
+going to offer. The file is looked up in the \fBXDG_DATA_HOME\fR and
+\fBXDG_DATA_DIRS\fR directories as well.
 .SH BUGS
 Unless the Wayland compositor implements the wlroots data-control protocol,
 wl-clipboard has to resort to using a hack to access the clipboard: it will
@@ -193,7 +201,10 @@ See
 .PP
 wl-clipboard is not always able to detect that a MIME type is textual, which may
 break pasting into clients that expect textual formats, not
-\fIapplication/something\fR. The workaround, same as for all format inference
+\fIapplication/something\fR. \fBwl-copy\fR consults the shared MIME-info database
+and also offers the supertypes of the inferred type, which covers cases such as
+\fIapplication/mbox\fR being a subclass of \fItext/plain\fR, but this is not
+always enough. The workaround, same as for all format inference
 issues, is to specify the desired MIME type explicitly, such as
 \fBwl-copy \-\-type\fI text/plain\fR.
 .PP

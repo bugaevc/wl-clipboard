@@ -27,6 +27,8 @@
 #include <errno.h>
 #include <getopt.h>
 #include <string.h>
+#include <strings.h>
+#include <ctype.h>
 #include <fcntl.h>
 #include <fnmatch.h>
 #include <sys/stat.h> // open
@@ -203,6 +205,253 @@ char *infer_mime_type_from_contents(const char *file_path) {
     }
 
     return res;
+}
+
+static void *xmalloc(size_t size) {
+    void *result = malloc(size);
+    if (result == NULL) {
+        bail("Out of memory");
+    }
+    return result;
+}
+
+static void *xrealloc(void *ptr, size_t size) {
+    void *result = realloc(ptr, size);
+    if (result == NULL) {
+        bail("Out of memory");
+    }
+    return result;
+}
+
+static char *xstrdup(const char *string) {
+    char *result = strdup(string);
+    if (result == NULL) {
+        bail("Out of memory");
+    }
+    return result;
+}
+
+struct mime_type_pair {
+    char *child;
+    char *parent;
+};
+
+static void free_mime_type_pairs(struct mime_type_pair *pairs, size_t count) {
+    if (pairs == NULL) {
+        return;
+    }
+    for (size_t i = 0; i < count; i++) {
+        free(pairs[i].child);
+        free(pairs[i].parent);
+    }
+    free(pairs);
+}
+
+static void remember_mime_type_pair(
+    struct mime_type_pair **pairs,
+    size_t *count,
+    size_t *capacity,
+    const char *child,
+    const char *parent
+) {
+    if (*count == *capacity) {
+        size_t new_capacity = *capacity == 0 ? 64 : *capacity * 2;
+        *pairs = xrealloc(
+            *pairs, new_capacity * sizeof(struct mime_type_pair)
+        );
+        *capacity = new_capacity;
+    }
+
+    (*pairs)[*count].child = xstrdup(child);
+    (*pairs)[*count].parent = xstrdup(parent);
+    (*count)++;
+}
+
+static void read_mime_subclasses_file(
+    const char *path,
+    struct mime_type_pair **pairs,
+    size_t *count,
+    size_t *capacity
+) {
+    FILE *f = fopen(path, "r");
+    if (f == NULL) {
+        return;
+    }
+
+    char line[512];
+    while (fgets(line, sizeof(line), f) != NULL) {
+        if (line[0] == '#') {
+            continue;
+        }
+
+        /* Each line consists of a child type and its parent type. */
+        char child[256];
+        char parent[256];
+        if (sscanf(line, "%255s %255s", child, parent) != 2) {
+            continue;
+        }
+        remember_mime_type_pair(pairs, count, capacity, child, parent);
+    }
+    fclose(f);
+}
+
+static void read_mime_subclasses_from_dir(
+    const char *dir,
+    struct mime_type_pair **pairs,
+    size_t *count,
+    size_t *capacity
+) {
+    if (dir == NULL || dir[0] == '\0') {
+        return;
+    }
+
+    static const char suffix[] = "/mime/subclasses";
+    size_t path_length = strlen(dir) + sizeof(suffix);
+    char *path = xmalloc(path_length);
+    snprintf(path, path_length, "%s%s", dir, suffix);
+    read_mime_subclasses_file(path, pairs, count, capacity);
+    free(path);
+}
+
+static void read_mime_subclasses(
+    struct mime_type_pair **pairs,
+    size_t *count,
+    size_t *capacity
+) {
+    const char *data_home = getenv("XDG_DATA_HOME");
+    if (data_home != NULL && data_home[0] != '\0') {
+        read_mime_subclasses_from_dir(data_home, pairs, count, capacity);
+    } else {
+        const char *home = getenv("HOME");
+        if (home != NULL && home[0] != '\0') {
+            static const char suffix[] = "/.local/share";
+            size_t path_length = strlen(home) + sizeof(suffix);
+            char *dir = xmalloc(path_length);
+            snprintf(dir, path_length, "%s%s", home, suffix);
+            read_mime_subclasses_from_dir(dir, pairs, count, capacity);
+            free(dir);
+        }
+    }
+
+    const char *data_dirs = getenv("XDG_DATA_DIRS");
+    if (data_dirs == NULL || data_dirs[0] == '\0') {
+        data_dirs = "/usr/local/share:/usr/share";
+    }
+    char *data_dirs_copy = xstrdup(data_dirs);
+    char *saveptr = NULL;
+    for (
+        char *dir = strtok_r(data_dirs_copy, ":", &saveptr);
+        dir != NULL;
+        dir = strtok_r(NULL, ":", &saveptr)
+    ) {
+        read_mime_subclasses_from_dir(dir, pairs, count, capacity);
+    }
+    free(data_dirs_copy);
+
+    /* Also check the system directories in case XDG_DATA_DIRS omits them. */
+    read_mime_subclasses_from_dir("/usr/local/share", pairs, count, capacity);
+    read_mime_subclasses_from_dir("/usr/share", pairs, count, capacity);
+}
+
+static void mime_class_list_add(
+    struct mime_class_list **list,
+    const char *mime_type
+) {
+    for (
+        struct mime_class_list *item = *list;
+        item != NULL;
+        item = item->next
+    ) {
+        if (strcasecmp(item->mime_type, mime_type) == 0) {
+            return;
+        }
+    }
+
+    struct mime_class_list *item = xmalloc(sizeof(struct mime_class_list));
+    item->mime_type = xstrdup(mime_type);
+    item->next = NULL;
+
+    if (*list == NULL) {
+        *list = item;
+        return;
+    }
+
+    struct mime_class_list *tail = *list;
+    while (tail->next != NULL) {
+        tail = tail->next;
+    }
+    tail->next = item;
+}
+
+void mime_class_list_free(struct mime_class_list *list) {
+    while (list != NULL) {
+        struct mime_class_list *next = list->next;
+        free(list->mime_type);
+        free(list);
+        list = next;
+    }
+}
+
+struct mime_class_list *mime_type_get_superclasses(const char *mime_type) {
+    if (mime_type == NULL) {
+        return NULL;
+    }
+
+    /* Ignore parameters such as the charset when looking up the type. */
+    size_t type_length = strcspn(mime_type, ";");
+    while (
+        type_length > 0 &&
+        isspace((unsigned char) mime_type[type_length - 1])
+    ) {
+        type_length--;
+    }
+    if (type_length == 0) {
+        return NULL;
+    }
+
+    char *type = xmalloc(type_length + 1);
+    memcpy(type, mime_type, type_length);
+    type[type_length] = 0;
+
+    struct mime_type_pair *pairs = NULL;
+    size_t pair_count = 0;
+    size_t pair_capacity = 0;
+    read_mime_subclasses(&pairs, &pair_count, &pair_capacity);
+
+    if (pair_count == 0) {
+        free_mime_type_pairs(pairs, pair_count);
+        free(type);
+        return NULL;
+    }
+
+    struct mime_class_list *result = NULL;
+    mime_class_list_add(&result, type);
+    free(type);
+
+    /* Walk the sub-class-of graph breadth-first. The list starts with the
+     * type itself and grows as we discover its superclasses.
+     */
+    for (
+        struct mime_class_list *item = result;
+        item != NULL;
+        item = item->next
+    ) {
+        for (size_t j = 0; j < pair_count; j++) {
+            if (strcasecmp(pairs[j].child, item->mime_type) != 0) {
+                continue;
+            }
+            mime_class_list_add(&result, pairs[j].parent);
+        }
+    }
+
+    free_mime_type_pairs(pairs, pair_count);
+
+    /* Drop the type itself from the front of the list. */
+    struct mime_class_list *first = result;
+    result = first->next;
+    free(first->mime_type);
+    free(first);
+    return result;
 }
 
 static char *search_mime_dot_types_for_ext(const char *ext) {
