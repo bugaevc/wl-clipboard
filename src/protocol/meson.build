@@ -1,5 +1,5 @@
 protocols_opt = get_option('protocols')
-wayland_scanner = find_program('wayland-scanner', required: protocols_opt, native: true)
+wayland_scanner = find_program('wayland-scanner', required: protocols_opt)
 wayland_protocols = dependency(
     'wayland-protocols',
     version: '>= 1.12',
